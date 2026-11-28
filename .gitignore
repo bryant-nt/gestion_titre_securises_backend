@@ -1,0 +1,6 @@
+target/
+stockage-documents/
+*.log
+.idea/
+*.iml
+.vscode/

@@ -1,0 +1,5 @@
+package bi.gov.titres.entity.enums;
+
+public enum TypeDocument {
+    ANCIEN_TITRE, DECLARATION_PERTE, PV_BORNAGE, ATTESTATION, CONTRAT, PIECE_IDENTITE, QUITTANCE, DUPLICATA_TITRE, AUTRE
+}
