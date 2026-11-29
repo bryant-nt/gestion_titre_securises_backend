@@ -8,12 +8,10 @@ import java.util.List;
 
 public interface ArchiveEtagereRepository extends JpaRepository<ArchiveEtagere, Long> {
 
-    @Query("select e from ArchiveEtagere e join fetch e.depot order by e.depot.code, e.code")
+    @Query("select e from ArchiveEtagere e join fetch e.magasin m join fetch m.bloc order by m.bloc.code, m.code, e.code")
     List<ArchiveEtagere> toutes();
 
-    List<ArchiveEtagere> findByDepotIdOrderByCodeAsc(Long depotId);
+    boolean existsByMagasinIdAndCodeIgnoreCaseAndIdNot(Long magasinId, String code, Long id);
 
-    boolean existsByDepotIdAndCodeIgnoreCaseAndIdNot(Long depotId, String code, Long id);
-
-    long countByDepotId(Long depotId);
+    long countByMagasinId(Long magasinId);
 }

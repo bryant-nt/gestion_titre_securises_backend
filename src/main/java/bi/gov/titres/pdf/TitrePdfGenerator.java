@@ -58,6 +58,8 @@ public final class TitrePdfGenerator {
             PDRectangle format = new PDRectangle(o.mm(t.papierLargeurMm()), o.mm(t.papierHauteurMm()));
             PDImageXObject imageCroquis = t.croquisImage() == null || t.croquisImage().length == 0 ? null
                     : PDImageXObject.createFromByteArray(doc, t.croquisImage(), "croquis");
+            PDImageXObject armoiries = t.logos() ? logo(doc, "armoiries.png") : null;
+            PDImageXObject dtfcn = t.logos() ? logo(doc, "dtfcn.png") : null;
             for (TitreDocument e : exemplaires) {
                 PDPage recto = new PDPage(format);
                 PDPage verso = new PDPage(format);
@@ -66,7 +68,7 @@ public final class TitrePdfGenerator {
                 boolean bornesAuVerso;
                 try (PDPageContentStream cs = new PDPageContentStream(doc, recto)) {
                     calage(cs, e);
-                    bornesAuVerso = dessinerRecto(cs, e, imageCroquis);
+                    bornesAuVerso = dessinerRecto(cs, e, imageCroquis, armoiries, dtfcn);
                 }
                 try (PDPageContentStream cs = new PDPageContentStream(doc, verso)) {
                     calage(cs, e);
@@ -110,9 +112,13 @@ public final class TitrePdfGenerator {
     //  RECTO
     // =====================================================================
     /** @return true si le tableau des bornes est trop long et doit aller au verso */
-    private boolean dessinerRecto(PDPageContentStream cs, TitreDocument t, PDImageXObject imageCroquis) throws IOException {
+    private boolean dessinerRecto(PDPageContentStream cs, TitreDocument t, PDImageXObject imageCroquis,
+                                  PDImageXObject armoiries, PDImageXObject dtfcn) throws IOException {
         noir(cs);
         double y = entete(cs, t);
+        // Armoiries de la République à gauche, logo de la DTFCN à droite, à hauteur du bloc République / Ministère
+        if (armoiries != null) image(cs, armoiries, G, 9, 24);
+        if (dtfcn != null) image(cs, dtfcn, D - 23, 9.5, 23);
         y = blocLivreFoncier(cs, t, y + 4);
 
         // Texte d'inscription : taille adaptée pour laisser au moins 60 mm au croquis
@@ -165,6 +171,21 @@ public final class TitrePdfGenerator {
     }
 
     /** En-tête institutionnel ; renvoie la position Y sous l'en-tête. */
+    /** Logo fourni avec le logiciel (src/main/resources/logos) ; null s'il est absent. */
+    private static PDImageXObject logo(PDDocument doc, String nom) {
+        try (var in = TitrePdfGenerator.class.getResourceAsStream("/logos/" + nom)) {
+            return in == null ? null : PDImageXObject.createFromByteArray(doc, in.readAllBytes(), nom);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Image posée en (x, y) mm depuis le coin haut gauche, hauteur h mm, proportions conservées. */
+    private void image(PDPageContentStream cs, PDImageXObject img, double x, double y, double h) throws IOException {
+        double l = h * img.getWidth() / img.getHeight();
+        cs.drawImage(img, o.x(x), o.y(y + h), o.mm(l), o.mm(h));
+    }
+
     private double entete(PDPageContentStream cs, TitreDocument t) throws IOException {
         o.ecrireCentre(cs, espacer(t.republique().toUpperCase()), o.helveticaGras(), 12.5f, CENTRE, 18);
         o.ecrireCentre(cs, t.ministere(), o.helvetica(), 9f, CENTRE, 23.5);
@@ -449,11 +470,11 @@ public final class TitrePdfGenerator {
             List<String> lignes = lignesEquilibrees(p, f, taille, largeur, 0);
             for (int i = 0; i < lignes.size(); i++) {
                 o.ecrire(cs, lignes.get(i), f, taille, x, y);
-                // if (i == lignes.size() - 1) {
-                //     // trait de fermeture du paragraphe, jusqu'à la marge droite
-                //     double debut = x + o.largeurMm(lignes.get(i), f, taille) + 2;
-                //     if (x + largeur - debut > 6) o.ligne(cs, debut, y - taille * 0.1, x + largeur, y - taille * 0.1, 0.4);
-                // }
+                if (i == lignes.size() - 1) {
+                    // trait de fermeture du paragraphe, jusqu'à la marge droite
+                    double debut = x + o.largeurMm(lignes.get(i), f, taille) + 2;
+                    if (x + largeur - debut > 6) o.ligne(cs, debut, y - taille * 0.1, x + largeur, y - taille * 0.1, 0.4);
+                }
                 y += interligne;
             }
             y += interligne * 0.85;

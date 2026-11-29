@@ -60,10 +60,10 @@ public class ArchiveDossier extends SoftDeleteEntity {
     private String numeroDossierTitre;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "boite_id")
-    private ArchiveBoite boite;
+    @JoinColumn(name = "classeur_id")
+    private ArchiveClasseur classeur;
 
-    /** Position du dossier dans la boîte (1, 2, 3...). */
+    /** Ancienne position manuelle (les dossiers sont désormais rangés par folio dans le classeur). */
     private Integer position;
 
     @Enumerated(EnumType.STRING)

@@ -221,6 +221,7 @@ public class TexteTitreService {
                 parametreService.get("MINISTERE_TUTELLE", ""),
                 parametreService.get("NOM_INSTITUTION", ""),
                 exemplaire.getMention(), exemplaire.getDestination(),
+                !"NON".equalsIgnoreCase(parametreService.get("IMPRESSION_LOGOS", "OUI")),
                 t.getNumeroDossier(), t.getVolume(), t.getFolio(), t.getCommune().getNom(),
                 t.getCommune().getProvince() == null ? "" : t.getCommune().getProvince().getNom(),
                 t.getLocalite(), t.getNumeroCadastral(), titulaires(t), t.getUsageParcelle(), superficie, pv,

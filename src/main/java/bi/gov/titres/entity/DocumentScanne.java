@@ -23,9 +23,9 @@ public class DocumentScanne {
     @JoinColumn(name = "titre_id")
     private TitreFoncier titre;
 
-    @Enumerated(EnumType.STRING)
+    /** Code du type (table type_document) : ANCIEN_TITRE, PV_BORNAGE, CERTIFICAT_ENREGISTREMENT... */
     @Column(name = "type_document", nullable = false, length = 40)
-    private TypeDocument typeDocument;
+    private String typeDocument;
 
     @Column(name = "nom_original", nullable = false, length = 255)
     private String nomOriginal;

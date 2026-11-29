@@ -14,6 +14,8 @@ public record TitreDocument(
         String institution,
         String mentionType,
         String destination,
+        /** Armoiries (à gauche) et logo DTFCN (à droite) dans l'en-tête ; non si le papier les porte déjà. */
+        boolean logos,
         // Tableau d'identification
         String numeroDossier,
         String volume,

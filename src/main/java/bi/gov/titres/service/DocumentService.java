@@ -62,6 +62,7 @@ public class DocumentService implements CorbeilleHandler {
     private final TitreFoncierRepository titreRepository;
     private final AuditService auditService;
     private final CorbeilleService corbeilleService;
+    private final TypeDocumentService typeDocumentService;
 
     private static final DateTimeFormatter HORODATAGE = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
@@ -73,7 +74,8 @@ public class DocumentService implements CorbeilleHandler {
     private String ancienDossier;
 
     @Transactional
-    public DocumentResponse televerser(Long titreId, TypeDocument type, MultipartFile fichier) {
+    public DocumentResponse televerser(Long titreId, String typeChoisi, MultipartFile fichier) {
+        String type = typeDocumentService.verifier(typeChoisi);
         TitreFoncier t = titreRepository.findById(titreId).filter(x -> !x.isSupprime())
                 .orElseThrow(() -> new ResourceNotFoundException("Titre", titreId));
         if (fichier == null || fichier.isEmpty()) throw new BusinessException("Fichier vide");
@@ -89,7 +91,7 @@ public class DocumentService implements CorbeilleHandler {
 
     /** Enregistre un fichier produit par le logiciel (ex. PDF du duplicata) comme document du titre. */
     @Transactional
-    public DocumentScanne enregistrer(TitreFoncier t, TypeDocument type, String nom, byte[] contenu) {
+    public DocumentScanne enregistrer(TitreFoncier t, String type, String nom, byte[] contenu) {
         try (InputStream in = new java.io.ByteArrayInputStream(contenu)) {
             return enregistrer(t, type, nom, in);
         } catch (IOException e) {
@@ -98,13 +100,13 @@ public class DocumentService implements CorbeilleHandler {
     }
 
     /** Copie le fichier dans documents-scannes/<n° de dossier>/ et enregistre son lien en base. */
-    private DocumentScanne enregistrer(TitreFoncier t, TypeDocument type, String nom, InputStream source) throws IOException {
+    private DocumentScanne enregistrer(TitreFoncier t, String type, String nom, InputStream source) throws IOException {
         String ext = nom.contains(".") ? nom.substring(nom.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
         if (!EXTENSIONS.contains(ext)) throw new BusinessException("Format non accepté. Formats autorisés : PDF, TIFF, JPEG, PNG");
         {
             Path racine = racine();
             // documents-scannes/<n° de dossier>/<TYPE>_<date-heure>_<aléa>.<ext>
-            String relatif = dossierTitre(t) + "/" + type.name() + "_" + LocalDateTime.now().format(HORODATAGE) + "_"
+            String relatif = dossierTitre(t) + "/" + type + "_" + LocalDateTime.now().format(HORODATAGE) + "_"
                     + UUID.randomUUID().toString().substring(0, 8) + "." + ext;
             Path cible = racine.resolve(relatif).normalize();
             if (!cible.startsWith(racine)) throw new BusinessException("Nom de fichier invalide");
@@ -254,7 +256,7 @@ public class DocumentService implements CorbeilleHandler {
     }
 
     public DocumentResponse toResponse(DocumentScanne d) {
-        return new DocumentResponse(d.getId(), d.getTitre().getId(), d.getTypeDocument().name(), d.getNomOriginal(),
+        return new DocumentResponse(d.getId(), d.getTitre().getId(), d.getTypeDocument(), d.getNomOriginal(),
                 d.getContentType(), d.getTaille(), d.getChecksumSha256(), nombrePages(d), d.getCreeLe(), d.getCreePar(),
                 d.getNomStockage());
     }

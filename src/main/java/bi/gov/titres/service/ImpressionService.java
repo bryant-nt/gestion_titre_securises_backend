@@ -135,7 +135,7 @@ public class ImpressionService {
         // Archive : le dossier est créé s'il n'existe pas encore ; le PDF du DUPLICATA imprimé y est enregistré
         archiveService.versementAutomatique(t, original ? "impression de l'original" : "impression du duplicata");
         if (!original) {
-            DocumentScanne doc = documentService.enregistrer(t, TypeDocument.DUPLICATA_TITRE,
+            DocumentScanne doc = documentService.enregistrer(t, TypeDocument.DUPLICATA_TITRE.name(),
                     "Duplicata " + t.getNumeroDossier() + " " + serie + ".pdf", pdf);
             archiveService.archiverDocument(t, doc, "Duplicata imprimé (n° de série " + serie + ") enregistré dans l'archive");
         }

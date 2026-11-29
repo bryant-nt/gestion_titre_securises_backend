@@ -6,13 +6,13 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** Dépôt (salle d'archives). Contient des étagères. */
+/** Division servant au classement des fiches parcellaires (Division A, Division B...), créée par l'archiviste. */
 @Getter
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "archive_depot")
-public class ArchiveDepot extends BaseEntity {
+@Table(name = "archive_division")
+public class ArchiveDivision extends BaseEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -23,10 +23,6 @@ public class ArchiveDepot extends BaseEntity {
 
     @Column(nullable = false, length = 120)
     private String libelle;
-
-    /** Bâtiment, étage, porte... */
-    @Column(length = 200)
-    private String localisation;
 
     @Column(length = 500)
     private String description;

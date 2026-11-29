@@ -70,13 +70,15 @@ public class TitreService implements CorbeilleHandler {
     private final DocumentService documentService;
     /** Module Archives (ObjectProvider : évite une dépendance circulaire). */
     private final ObjectProvider<ArchiveService> archiveService;
+    private final LivreFoncierService livreFoncierService;
 
     public TitreService(TitreFoncierRepository repository, CommuneRepository communeRepository,
                         DemandeReimpressionRepository demandeRepository, ImpressionRepository impressionRepository,
                         DocumentScanneRepository documentRepository, TitreMapper mapper, CroquisService croquisService,
                         TexteTitreService texteService, ParametreService parametreService, AuditService auditService,
                         NotificationService notificationService, CorbeilleService corbeilleService,
-                        @Lazy DocumentService documentService, ObjectProvider<ArchiveService> archiveService) {
+                        @Lazy DocumentService documentService, ObjectProvider<ArchiveService> archiveService,
+                        LivreFoncierService livreFoncierService) {
         this.repository = repository;
         this.communeRepository = communeRepository;
         this.demandeRepository = demandeRepository;
@@ -91,6 +93,7 @@ public class TitreService implements CorbeilleHandler {
         this.corbeilleService = corbeilleService;
         this.documentService = documentService;
         this.archiveService = archiveService;
+        this.livreFoncierService = livreFoncierService;
     }
 
     // =====================================================================
@@ -140,6 +143,9 @@ public class TitreService implements CorbeilleHandler {
         t.setStatut(StatutTitre.BROUILLON);
         recalculerSuperficie(t);
         repository.save(t);
+        if (t.getNature() == NatureTitre.PREMIERE_DELIVRANCE) {
+            livreFoncierService.consommer(t.getVolume(), t.getFolio());   // le folio proposé avance au suivant
+        }
         auditService.log(ActionAudit.CREATION, ENTITE, t.getId(), t.getNumeroDossier(),
                 "Indexation du titre " + t.getNumeroDossier() + " (Vol. " + t.getVolume() + " folio " + t.getFolio() + ")",
                 null, mapper.instantane(t));
@@ -352,12 +358,13 @@ public class TitreService implements CorbeilleHandler {
         }
         if (!manque.isEmpty()) throw new BusinessException("Informations manquantes : " + String.join(", ", manque));
         // Documents scannés obligatoires selon la nature du dossier
-        Set<TypeDocument> presents = documentRepository.findByTitreIdAndSupprimeFalseOrderByCreeLeAsc(t.getId()).stream()
+        Set<String> presents = documentRepository.findByTitreIdAndSupprimeFalseOrderByCreeLeAsc(t.getId()).stream()
                 .map(DocumentScanne::getTypeDocument).collect(Collectors.toSet());
         List<String> pieces = PiecesDossier.manquantes(t, presents);
         if (!pieces.isEmpty()) {
             throw new BusinessException("Documents scannés manquants : " + String.join(", ", pieces)
-                    + ". Ajoutez-les dans « Documents scannés ».");
+                    + ". Ajoutez-les dans « Documents scannés »."
+                    + (presents.isEmpty() ? "" : " (Documents trouvés pour le titre " + t.getId() + " : " + String.join(", ", new java.util.TreeSet<>(presents)) + ")"));
         }
 
         if (t.getCroquisImage() == null) {

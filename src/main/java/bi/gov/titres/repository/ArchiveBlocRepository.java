@@ -1,13 +1,13 @@
 package bi.gov.titres.repository;
 
-import bi.gov.titres.entity.ArchiveDepot;
+import bi.gov.titres.entity.ArchiveBloc;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
 
-public interface ArchiveDepotRepository extends JpaRepository<ArchiveDepot, Long> {
+public interface ArchiveBlocRepository extends JpaRepository<ArchiveBloc, Long> {
 
-    List<ArchiveDepot> findAllByOrderByCodeAsc();
+    List<ArchiveBloc> findAllByOrderByCodeAsc();
 
     boolean existsByCodeIgnoreCaseAndIdNot(String code, Long id);
 }

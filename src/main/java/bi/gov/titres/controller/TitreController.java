@@ -43,6 +43,7 @@ public class TitreController {
     private final ImpressionService impressionService;
     private final DocumentService documentService;
     private final AuditService auditService;
+    private final bi.gov.titres.service.LivreFoncierService livreFoncierService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('TITRE_VIEW')")
@@ -54,6 +55,13 @@ public class TitreController {
                                                   @RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "20") int size) {
         return titreService.rechercher(q, statut, communeId, mesTitres, nature, page, size);
+    }
+
+    /** Volume et folio proposés pour une première délivrance (paramètres du livre foncier). */
+    @GetMapping("/livre/prochain")
+    @PreAuthorize("hasAnyAuthority('TITRE_CREATE','TITRE_UPDATE')")
+    public bi.gov.titres.service.LivreFoncierService.Position prochainFolio() {
+        return livreFoncierService.prochain();
     }
 
     @GetMapping("/{id}")
@@ -177,7 +185,7 @@ public class TitreController {
 
     @PostMapping(value = "/{id}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAuthority('DOCUMENT_UPLOAD')")
-    public DocumentResponse televerser(@PathVariable Long id, @RequestParam TypeDocument type,
+    public DocumentResponse televerser(@PathVariable Long id, @RequestParam String type,
                                        @RequestParam("fichier") MultipartFile fichier) {
         return documentService.televerser(id, type, fichier);
     }

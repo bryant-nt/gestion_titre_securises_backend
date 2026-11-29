@@ -8,7 +8,9 @@ import bi.gov.titres.entity.enums.ActionAudit;
 import bi.gov.titres.entity.enums.StatutArchive;
 import bi.gov.titres.entity.enums.TypeDocument;
 import bi.gov.titres.entity.enums.TypeMouvementArchive;
+import bi.gov.titres.entity.enums.TypeElementArchive;
 import bi.gov.titres.entity.enums.TypeNotification;
+import bi.gov.titres.entity.enums.VocationMagasin;
 import bi.gov.titres.exception.BusinessException;
 import bi.gov.titres.exception.ResourceNotFoundException;
 import bi.gov.titres.mapper.TitreMapper;
@@ -34,7 +36,9 @@ import java.util.stream.Collectors;
 
 /**
  * Module Archives : dossiers d'archive des titres fonciers (« NOM Prénom / n° cadastral »),
- * pièces versées, emplacement physique (dépôt › étagère › niveau › boîte › position), sorties et retours.
+ * pièces versées, emplacement physique (bloc › magasin › étagère › niveau › classeur, rangé par folio), sorties et retours.
+ * Le duplicata et les fiches (parcellaire, propriété, facturier) restent dans le dossier numérique mais sont
+ * rangés physiquement à part, dans le classeur choisi par l'archiviste (éléments « classés à part »).
  * <p>
  * Un dossier est créé automatiquement à la validation du titre et à l'impression (s'il n'existe pas encore),
  * ou manuellement par un versement où l'agent choisit les documents (ou tout le dossier).
@@ -50,7 +54,10 @@ public class ArchiveService implements CorbeilleHandler {
     private final ArchiveDossierRepository dossierRepository;
     private final ArchivePieceRepository pieceRepository;
     private final ArchiveMouvementRepository mouvementRepository;
-    private final ArchiveBoiteRepository boiteRepository;
+    private final ArchiveClasseurRepository classeurRepository;
+    private final ArchiveElementRepository elementRepository;
+    private final ArchiveDivisionRepository divisionRepository;
+    private final ArchiveEmplacementService emplacementService;
     private final DocumentScanneRepository documentRepository;
     private final TitreFoncierRepository titreRepository;
     private final DocumentService documentService;
@@ -65,29 +72,68 @@ public class ArchiveService implements CorbeilleHandler {
     //  Recherche et consultation
     // =====================================================================
     @Transactional(readOnly = true)
-    public PageResponse<DossierItem> rechercher(String q, StatutArchive statut, Long depotId, Long etagereId, Long boiteId,
-                                                int page, int size) {
+    public PageResponse<DossierItem> rechercher(String q, StatutArchive statut, Long blocId, Long magasinId, Long etagereId,
+                                                Long classeurId, int page, int size) {
         String[] m = Recherche.motifs(q);
-        Page<ArchiveDossier> p = dossierRepository.rechercher(m[0], m[1], m[2], m[3], m[4], m[5], statut, depotId, etagereId, boiteId,
-                PageRequest.of(page, Math.min(size, 200), Sort.by("intitule").ascending().and(Sort.by("cote"))));
+        Page<ArchiveDossier> p = dossierRepository.rechercher(m[0], m[1], m[2], m[3], m[4], m[5], statut, blocId, magasinId, etagereId,
+                classeurId, PageRequest.of(page, Math.min(size, 200), Sort.by("intitule").ascending().and(Sort.by("cote"))));
         Map<Long, Long> pieces = compterPieces(p.getContent());
-        return PageResponse.of(p, d -> item(d, pieces.getOrDefault(d.getId(), 0L)));
+        Map<Long, List<ElementResume>> elements = resumes(p.getContent());
+        return PageResponse.of(p, d -> item(d, pieces.getOrDefault(d.getId(), 0L), elements.getOrDefault(d.getId(), List.of())));
+    }
+
+    /**
+     * Contenu d'un classeur dans l'ordre où l'archiviste le range : les dossiers par volume puis folio,
+     * puis duplicatas et fiches (ordre alphabétique des noms, ou division puis n° cadastral pour les fiches parcellaires).
+     */
+    @Transactional(readOnly = true)
+    public List<ContenuClasseur> contenuClasseur(Long classeurId) {
+        List<ContenuClasseur> r = new ArrayList<>();
+        List<ArchiveDossier> dossiers = new ArrayList<>(dossierRepository.parClasseur(classeurId));
+        dossiers.sort(ORDRE_FOLIO);
+        int ordre = 1;
+        for (ArchiveDossier d : dossiers) {
+            r.add(new ContenuClasseur(ordre++, "DOSSIER", "Dossier", d.getId(), null, d.getCote(), d.getProprietaire(),
+                    d.getNumeroCadastral(), d.getVolume(), d.getFolio(), null, d.getStatut().name()));
+        }
+        List<ArchiveElement> elements = new ArrayList<>(elementRepository.parClasseur(classeurId));
+        elements.sort(Comparator.comparing((ArchiveElement x) -> x.getType().ordinal())
+                .thenComparing(x -> x.getCleTri() == null ? "" : x.getCleTri()));
+        for (ArchiveElement x : elements) {
+            ArchiveDossier d = x.getDossier();
+            r.add(new ContenuClasseur(ordre++, x.getType().name(), x.getType().getLibelle(), d.getId(), x.getId(), d.getCote(),
+                    d.getProprietaire(), d.getNumeroCadastral(), d.getVolume(), d.getFolio(),
+                    x.getDivision() == null ? null : x.getDivision().getCode(), x.getStatut().name()));
+        }
+        return r;
     }
 
     @Transactional(readOnly = true)
-    public List<DossierItem> dossiersBoite(Long boiteId) {
-        List<ArchiveDossier> l = dossierRepository.parBoite(boiteId);
-        Map<Long, Long> pieces = compterPieces(l);
-        return l.stream().map(d -> item(d, pieces.getOrDefault(d.getId(), 0L))).toList();
-    }
-
-    @Transactional(readOnly = true)
-    public Statistiques statistiques(long depots, long etageres, long boites, long capacite) {
+    public Statistiques statistiques(long blocs, long magasins, long etageres, long classeurs, long capacite) {
+        Map<String, Long> aRanger = new LinkedHashMap<>();
+        for (TypeElementArchive t : TypeElementArchive.values()) aRanger.put(t.name(), 0L);
+        for (Object[] o : elementRepository.nonClassesParType()) aRanger.put(((TypeElementArchive) o[0]).name(), (Long) o[1]);
         return new Statistiques(dossierRepository.countBySupprimeFalse(),
                 dossierRepository.countByStatutAndSupprimeFalse(StatutArchive.EN_PLACE),
                 dossierRepository.countByStatutAndSupprimeFalse(StatutArchive.NON_CLASSE),
                 dossierRepository.countByStatutAndSupprimeFalse(StatutArchive.SORTI),
-                dossierRepository.enRetard(), pieceRepository.totalActives(), depots, etageres, boites, capacite);
+                dossierRepository.enRetard(), pieceRepository.totalActives(), blocs, magasins, etageres, classeurs, capacite, aRanger);
+    }
+
+    /** Liste des duplicatas ou d'un type de fiche (recherche par nom, n° cadastral, n° de dossier...). */
+    @Transactional(readOnly = true)
+    public PageResponse<ElementItem> rechercherElements(TypeElementArchive type, String q, StatutArchive statut, Long divisionId,
+                                                        int page, int size) {
+        String[] m = Recherche.motifs(q);
+        Page<ArchiveElement> p = elementRepository.rechercher(type, m[0], m[1], m[2], m[3], m[4], m[5], statut, divisionId,
+                PageRequest.of(page, Math.min(size, 200)));
+        return PageResponse.of(p, x -> {
+            ArchiveDossier d = x.getDossier();
+            return new ElementItem(x.getId(), x.getType().name(), x.getType().getLibelle(), x.getStatut().name(),
+                    x.getStatut().getLibelle(), d.getId(), d.getCote(), d.getProprietaire(), d.getNumeroCadastral(), d.getVolume(),
+                    d.getFolio(), d.getNumeroDossierTitre(), x.getDivision() == null ? null : x.getDivision().getCode(),
+                    emplacementCourt(x.getClasseur()), x.getClasseur() == null ? null : x.getClasseur().getId());
+        });
     }
 
     @Transactional(readOnly = true)
@@ -98,7 +144,7 @@ public class ArchiveService implements CorbeilleHandler {
     @Transactional(readOnly = true)
     public Optional<DossierItem> parTitre(Long titreId) {
         return dossierRepository.findByTitreIdAndSupprimeFalse(titreId)
-                .map(d -> item(d, compterPieces(List.of(d)).getOrDefault(d.getId(), 0L)));
+                .map(d -> item(d, compterPieces(List.of(d)).getOrDefault(d.getId(), 0L), resumes(List.of(d)).getOrDefault(d.getId(), List.of())));
     }
 
     // =====================================================================
@@ -157,6 +203,11 @@ public class ArchiveService implements CorbeilleHandler {
             if (ajouter(d, List.of(doc), true) > 0) {
                 mouvement(d, TypeMouvementArchive.VERSEMENT, description, null, null);
             }
+            if (TypeDocument.DUPLICATA_TITRE.name().equals(doc.getTypeDocument())) {
+                notificationService.notifierPermission("ARCHIVE_CLASSER", "Duplicata à ranger",
+                        "Le duplicata du dossier « " + d.getIntitule() + " » a été imprimé : rangez-le dans un magasin des duplicatas.",
+                        TypeNotification.ACTION, "/archives/dossiers/" + d.getId());
+            }
         } catch (RuntimeException e) {
             log.error("Archivage du document {} impossible : {}", doc.getNomOriginal(), e.getMessage());
         }
@@ -176,7 +227,7 @@ public class ArchiveService implements CorbeilleHandler {
 
     /** Nouveau scan ajouté directement depuis l'archive : il rejoint aussi les documents du titre. */
     @Transactional
-    public DossierDetail televerserPiece(Long dossierId, TypeDocument type, MultipartFile fichier) {
+    public DossierDetail televerserPiece(Long dossierId, String type, MultipartFile fichier) {
         ArchiveDossier d = dossier(dossierId);
         DocumentResponse r = documentService.televerser(d.getTitre().getId(), type, fichier);
         DocumentScanne doc = documentService.charger(r.id());
@@ -218,20 +269,16 @@ public class ArchiveService implements CorbeilleHandler {
     // =====================================================================
     //  Emplacement physique, sorties et retours
     // =====================================================================
+    /** Range le dossier dans un classeur ; il y prend sa place selon son folio. */
     @Transactional
-    public DossierDetail classer(Long dossierId, Long boiteId, Integer position, String motif) {
+    public DossierDetail classer(Long dossierId, Long classeurId, String motif) {
         ArchiveDossier d = dossier(dossierId);
-        ArchiveBoite b = boiteRepository.findById(boiteId).orElseThrow(() -> new ResourceNotFoundException("Boîte", boiteId));
-        if (!b.isActif()) throw new BusinessException("La boîte " + b.getCode() + " est désactivée");
-        boolean memeBoite = d.getBoite() != null && d.getBoite().getId().equals(b.getId());
-        long occupes = dossierRepository.countByBoiteIdAndSupprimeFalse(b.getId());
-        if (!memeBoite && occupes >= b.getCapacite()) {
-            throw new BusinessException("La boîte " + b.getCode() + " est pleine (" + b.getCapacite() + " dossiers)", HttpStatus.CONFLICT);
-        }
-        String avant = d.getBoite() == null ? null : texteEmplacement(d);
-        d.setBoite(b);
-        d.setPosition(position != null ? position : (memeBoite && d.getPosition() != null ? d.getPosition()
-                : dossierRepository.dernierePosition(b.getId()) + 1));
+        ArchiveClasseur c = classeurActif(classeurId);
+        boolean meme = d.getClasseur() != null && d.getClasseur().getId().equals(c.getId());
+        if (!meme) controlerPlace(c);
+        String avant = d.getClasseur() == null ? null : texteEmplacement(d);
+        d.setClasseur(c);
+        d.setPosition(null);
         if (d.getStatut() == StatutArchive.NON_CLASSE) d.setStatut(StatutArchive.EN_PLACE);
         majRecherche(d);
         String apres = texteEmplacement(d);
@@ -241,24 +288,88 @@ public class ArchiveService implements CorbeilleHandler {
         return detail(d);
     }
 
-    /** Range le dossier dans la première boîte active qui a de la place (dépôt, étagère, niveau, rang). */
+    /** Range le dossier dans le premier classeur qui a de la place, en priorité dans les magasins « Dossiers ». */
     @Transactional
     public DossierDetail classerAutomatiquement(Long dossierId) {
-        Map<Long, Long> occupation = new HashMap<>();
-        for (Object[] o : dossierRepository.occupation()) occupation.put((Long) o[0], (Long) o[1]);
-        ArchiveBoite libre = boiteRepository.toutes().stream()
-                .filter(b -> b.isActif() && b.getEtagere().isActif() && b.getEtagere().getDepot().isActif())
-                .filter(b -> occupation.getOrDefault(b.getId(), 0L) < b.getCapacite())
-                .findFirst()
-                .orElseThrow(() -> new BusinessException("Aucune boîte n'a de place libre : ajoutez des boîtes dans « Emplacements »"));
-        return classer(dossierId, libre.getId(), null, "classement automatique");
+        Map<Long, Long> occ = emplacementService.occupation();
+        ArchiveClasseur libre = classeurRepository.tous().stream()
+                .filter(c -> c.isActif() && c.getEtagere().isActif() && c.getEtagere().getMagasin().isActif()
+                        && c.getEtagere().getMagasin().getBloc().isActif())
+                .filter(c -> occ.getOrDefault(c.getId(), 0L) < c.getCapacite())
+                .filter(c -> c.getEtagere().getMagasin().getVocation() == VocationMagasin.DOSSIERS
+                        || c.getEtagere().getMagasin().getVocation() == VocationMagasin.MIXTE)
+                .min(Comparator.comparing((ArchiveClasseur c) -> c.getEtagere().getMagasin().getVocation() == VocationMagasin.DOSSIERS ? 0 : 1))
+                .orElseThrow(() -> new BusinessException("Aucun classeur libre dans un magasin « Dossiers » ou « Mixte » : ajoutez des classeurs dans « Emplacements »"));
+        return classer(dossierId, libre.getId(), "classement automatique");
     }
 
+    // =====================================================================
+    //  Duplicata et fiches rangés à part
+    // =====================================================================
+
+    /** Range un duplicata ou une fiche dans le classeur choisi (division obligatoire pour une fiche parcellaire). */
     @Transactional
+    public DossierDetail classerElement(Long elementId, Long classeurId, Long divisionId, String motif) {
+        ArchiveElement x = element(elementId);
+        ArchiveDossier d = dossier(x.getDossier().getId());
+        ArchiveClasseur c = classeurActif(classeurId);
+        ArchiveDivision division = divisionId == null ? null
+                : divisionRepository.findById(divisionId).orElseThrow(() -> new ResourceNotFoundException("Division", divisionId));
+        if (x.getType() == TypeElementArchive.FICHE_PARCELLAIRE) {
+            if (division == null && c.getDivision() != null) division = c.getDivision();
+            if (division == null) {
+                throw new BusinessException("Choisissez la division de la fiche parcellaire (créez-les dans Emplacements › Divisions)");
+            }
+        }
+        boolean meme = x.getClasseur() != null && x.getClasseur().getId().equals(c.getId());
+        if (!meme) controlerPlace(c);
+        String avant = x.getClasseur() == null ? null : texteEmplacement(x.getClasseur(), null);
+        x.setClasseur(c);
+        x.setDivision(division);
+        x.setStatut(StatutArchive.EN_PLACE);
+        x.setClasseLe(LocalDateTime.now());
+        x.setClassePar(SecurityUtils.username());
+        x.setCleTri(cleTri(x));
+        majRecherche(d);
+        String apres = texteEmplacement(c, null);
+        mouvement(d, avant == null ? TypeMouvementArchive.CLASSEMENT : TypeMouvementArchive.DEPLACEMENT,
+                x.getType().getLibelle() + (division == null ? "" : " (division " + division.getCode() + ")")
+                        + (avant == null ? " rangé à part : " : " déplacé : ") + apres
+                        + (motif == null || motif.isBlank() ? "" : ". Motif : " + motif), avant, apres);
+        return detail(d);
+    }
+
+    /** Ajoute au dossier un duplicata ou une fiche à ranger (ex. duplicata d'un ancien titre). */
+    @Transactional
+    public DossierDetail ajouterElement(Long dossierId, TypeElementArchive type) {
+        ArchiveDossier d = dossier(dossierId);
+        if (elementRepository.findByDossierIdAndType(d.getId(), type).isPresent()) {
+            throw new BusinessException("Le dossier a déjà sa ligne « " + type.getLibelle() + " »");
+        }
+        assurerElement(d, type);
+        mouvement(d, TypeMouvementArchive.MODIFICATION, type.getLibelle() + " ajouté(e) au dossier : à ranger", null, null);
+        return detail(d);
+    }
+
+    /** Retire une ligne « à part » (la fiche n'existe pas pour ce dossier). */
+    @Transactional
+    public DossierDetail retirerElement(Long elementId, String motif) {
+        ArchiveElement x = element(elementId);
+        ArchiveDossier d = dossier(x.getDossier().getId());
+        String ou = x.getClasseur() == null ? null : texteEmplacement(x.getClasseur(), null);
+        elementRepository.delete(x);
+        elementRepository.flush();
+        majRecherche(d);
+        mouvement(d, TypeMouvementArchive.MODIFICATION, x.getType().getLibelle() + " retiré(e) du dossier"
+                + (ou == null ? "" : " (était : " + ou + ")") + ". Motif : " + motif, ou, null);
+        return detail(d);
+    }
+
+        @Transactional
     public DossierDetail sortie(Long dossierId, SortieRequest r) {
         ArchiveDossier d = dossier(dossierId);
         if (d.getStatut() == StatutArchive.SORTI) throw new BusinessException("Ce dossier est déjà sorti (chez " + d.getEmprunteur() + ")");
-        if (d.getBoite() == null) throw new BusinessException("Classez d'abord le dossier dans une boîte");
+        if (d.getClasseur() == null) throw new BusinessException("Classez d'abord le dossier dans un classeur");
         d.setStatut(StatutArchive.SORTI);
         d.setEmprunteur(r.emprunteur().trim());
         d.setServiceEmprunteur(r.service() == null ? null : r.service().trim());
@@ -277,7 +388,7 @@ public class ArchiveService implements CorbeilleHandler {
         ArchiveDossier d = dossier(dossierId);
         if (d.getStatut() != StatutArchive.SORTI) throw new BusinessException("Ce dossier n'est pas sorti");
         String qui = d.getEmprunteur();
-        d.setStatut(d.getBoite() == null ? StatutArchive.NON_CLASSE : StatutArchive.EN_PLACE);
+        d.setStatut(d.getClasseur() == null ? StatutArchive.NON_CLASSE : StatutArchive.EN_PLACE);
         d.setEmprunteur(null);
         d.setServiceEmprunteur(null);
         d.setMotifSortie(null);
@@ -302,6 +413,7 @@ public class ArchiveService implements CorbeilleHandler {
     public void synchroniser(TitreFoncier t) {
         dossierRepository.findByTitreIdAndSupprimeFalse(t.getId()).ifPresent(d -> {
             remplir(d, t);
+            elementRepository.parDossiers(List.of(d.getId())).forEach(x -> x.setCleTri(cleTri(x)));
             majRecherche(d);
         });
     }
@@ -340,6 +452,7 @@ public class ArchiveService implements CorbeilleHandler {
     public void purger(Long entiteId) {
         dossierRepository.findById(entiteId).ifPresent(d -> {
             pieceRepository.deleteAll(pieceRepository.actives(d.getId()));
+            elementRepository.deleteAll(elementRepository.parDossiers(List.of(d.getId())));
             mouvementRepository.deleteAll(mouvementRepository.findByDossierIdOrderByEffectueLeDesc(d.getId()));
             dossierRepository.delete(d);
         });
@@ -373,6 +486,10 @@ public class ArchiveService implements CorbeilleHandler {
         remplir(d, t);
         majRecherche(d);
         dossierRepository.save(d);
+        for (TypeElementArchive type : List.of(TypeElementArchive.FICHE_PARCELLAIRE, TypeElementArchive.FICHE_PROPRIETE,
+                TypeElementArchive.FICHE_FACTURIER)) {
+            assurerElement(d, type);
+        }
         mouvement(d, TypeMouvementArchive.CREATION, "Dossier créé dans l'archive (" + declencheur + ") pour le titre " + t.getNumeroDossier(), null, null);
         auditService.log(ActionAudit.CREATION, ENTITE, d.getId(), d.getCote(),
                 "Dossier d'archive " + d.getCote() + " « " + d.getIntitule() + " » créé (" + declencheur + ")");
@@ -405,14 +522,16 @@ public class ArchiveService implements CorbeilleHandler {
                 "vol " + d.getVolume() + " folio " + d.getFolio(), d.getVolume() + "/" + d.getFolio(),
                 d.getCommuneNom(), d.getLocalite(), d.getNumeroDossierTitre(),
                 t.getRemplaceVolume() == null ? null : "ancien vol " + t.getRemplaceVolume() + " folio " + t.getRemplaceFolio(),
-                d.getBoite() == null ? "non classe" : d.getBoite().getCode() + " " + d.getBoite().getEtagere().getCode() + " "
-                        + d.getBoite().getEtagere().getDepot().getCode(),
+                d.getClasseur() == null ? "non classe" : codes(d.getClasseur()),
+                elementsRecherche(d),
                 d.getEmprunteur(), d.getStatut().getLibelle()));
     }
 
     private int ajouter(ArchiveDossier d, List<DocumentScanne> docs, boolean reverserRetires) {
         int n = 0;
         for (DocumentScanne doc : docs) {
+            TypeElementArchive aPart = TypeElementArchive.pourDocument(doc.getTypeDocument());
+            if (aPart != null) assurerElement(d, aPart);
             Optional<ArchivePiece> existante = pieceRepository.findByDossierIdAndDocumentId(d.getId(), doc.getId());
             if (existante.isPresent()) {
                 ArchivePiece p = existante.get();
@@ -459,20 +578,21 @@ public class ArchiveService implements CorbeilleHandler {
         List<DocumentResponse> nonArchives = documentRepository.findByTitreIdAndSupprimeFalseOrderByCreeLeAsc(d.getTitre().getId())
                 .stream().filter(x -> !archives.contains(x.getId())).map(documentService::toResponse).toList();
         TitreFoncier t = d.getTitre();
-        return new DossierDetail(item(d, pieces.size()), emplacement(d), d.getServiceEmprunteur(), d.getMotifSortie(), d.getDateSortie(),
+        return new DossierDetail(item(d, pieces.size(), resumes(List.of(d)).getOrDefault(d.getId(), List.of())), emplacement(d), d.getServiceEmprunteur(), d.getMotifSortie(), d.getDateSortie(),
                 d.getObservations(), d.getCreePar(),
                 pieces.stream().map(this::piece).toList(),
                 mouvementRepository.findByDossierIdOrderByEffectueLeDesc(d.getId()).stream().map(ArchiveService::mouvement).toList(),
                 titreMapper.toResponse(t, titreService.getObject().actions(t)),
-                nonArchives);
+                nonArchives,
+                elementRepository.parDossiers(List.of(d.getId())).stream().map(x -> elementResponse(x, pieces)).toList());
     }
 
-    private DossierItem item(ArchiveDossier d, long nombrePieces) {
+    private DossierItem item(ArchiveDossier d, long nombrePieces, List<ElementResume> elements) {
         boolean retard = d.getStatut() == StatutArchive.SORTI && d.getRetourPrevu() != null && d.getRetourPrevu().isBefore(LocalDate.now());
         return new DossierItem(d.getId(), d.getCote(), d.getIntitule(), d.getProprietaire(), d.getNumeroCadastral(), d.getCommuneNom(),
                 d.getLocalite(), d.getVolume(), d.getFolio(), d.getNumeroDossierTitre(), d.getTitre().getId(), d.getStatut().name(),
-                d.getStatut().getLibelle(), emplacementCourt(d), d.getBoite() == null ? null : d.getBoite().getId(), nombrePieces,
-                d.getCreeLe(), d.getEmprunteur(), d.getRetourPrevu(), retard);
+                d.getStatut().getLibelle(), emplacementCourt(d), d.getClasseur() == null ? null : d.getClasseur().getId(), nombrePieces,
+                d.getCreeLe(), d.getEmprunteur(), d.getRetourPrevu(), retard, elements);
     }
 
     private PieceResponse piece(ArchivePiece p) {
@@ -483,7 +603,7 @@ public class ArchiveService implements CorbeilleHandler {
         } catch (RuntimeException e) {
             pages = 1;
         }
-        return new PieceResponse(p.getId(), doc.getId(), doc.getTypeDocument().name(), doc.getNomOriginal(), doc.getContentType(),
+        return new PieceResponse(p.getId(), doc.getId(), doc.getTypeDocument(), doc.getNomOriginal(), doc.getContentType(),
                 doc.getTaille(), pages, doc.getNomStockage(), doc.getChecksumSha256(), doc.getCreeLe(), doc.getCreePar(),
                 p.getVerseLe(), p.getVersePar());
     }
@@ -494,31 +614,143 @@ public class ArchiveService implements CorbeilleHandler {
     }
 
     private static Emplacement emplacement(ArchiveDossier d) {
-        ArchiveBoite b = d.getBoite();
-        if (b == null) return null;
-        ArchiveEtagere e = b.getEtagere();
-        ArchiveDepot dep = e.getDepot();
-        return new Emplacement(dep.getId(), dep.getCode(), dep.getLibelle(), dep.getLocalisation(), e.getId(), e.getCode(),
-                e.getLibelle(), e.getNombreNiveaux(), b.getNiveau(), b.getId(), b.getCode(), b.getRang(), d.getPosition(),
-                texteEmplacement(d));
+        return d.getClasseur() == null ? null : emplacement(d.getClasseur(), texteEmplacement(d));
     }
 
-    /** « Dépôt A (Bâtiment principal) › Étagère E03 › Niveau 2 › Boîte A-E03-N2-B04 › position 12 » */
+    private static Emplacement emplacement(ArchiveClasseur c, String texte) {
+        ArchiveEtagere e = c.getEtagere();
+        ArchiveMagasin m = e.getMagasin();
+        ArchiveBloc b = m.getBloc();
+        return new Emplacement(b.getId(), b.getCode(), b.getLibelle(), b.getLocalisation(), m.getId(), m.getCode(), m.getLibelle(),
+                e.getId(), e.getCode(), e.getLibelle(), e.getNombreNiveaux(), c.getNiveau(), c.getId(), c.getCode(), c.getLibelle(),
+                c.getRang(), texte);
+    }
+
+    /** « Bloc 1 › Magasin 2 › Étagère E03 › Niveau 2 › Classeur 1-2-E03-N2-C04 · folio 176 » */
     static String texteEmplacement(ArchiveDossier d) {
-        ArchiveBoite b = d.getBoite();
-        if (b == null) return "Non classé";
-        ArchiveEtagere e = b.getEtagere();
-        ArchiveDepot dep = e.getDepot();
-        return "Dépôt " + dep.getCode() + (dep.getLocalisation() == null ? "" : " (" + dep.getLocalisation() + ")")
-                + " › Étagère " + e.getCode() + " › Niveau " + b.getNiveau() + " › Boîte " + b.getCode()
-                + (d.getPosition() == null ? "" : " › position " + d.getPosition());
+        if (d.getClasseur() == null) return "Non classé";
+        return texteEmplacement(d.getClasseur(), d.getFolio() == null ? null : "Vol. " + d.getVolume() + " folio " + d.getFolio());
+    }
+
+    static String texteEmplacement(ArchiveClasseur c, String repere) {
+        ArchiveEtagere e = c.getEtagere();
+        ArchiveMagasin m = e.getMagasin();
+        ArchiveBloc b = m.getBloc();
+        return "Bloc " + b.getCode() + (b.getLocalisation() == null ? "" : " (" + b.getLocalisation() + ")")
+                + " › Magasin " + m.getCode() + " › Étagère " + e.getCode() + " › Niveau " + c.getNiveau() + " › Classeur " + c.getCode()
+                + (repere == null ? "" : " · " + repere);
     }
 
     private static String emplacementCourt(ArchiveDossier d) {
-        ArchiveBoite b = d.getBoite();
-        if (b == null) return null;
-        return b.getEtagere().getDepot().getCode() + " › " + b.getEtagere().getCode() + " › N" + b.getNiveau() + " › " + b.getCode()
-                + (d.getPosition() == null ? "" : " #" + d.getPosition());
+        String s = emplacementCourt(d.getClasseur());
+        return s == null ? null : s + (d.getFolio() == null ? "" : " · f° " + d.getFolio());
+    }
+
+    /** « B1 › M2 › E03 › N2 › C04 » */
+    private static String emplacementCourt(ArchiveClasseur c) {
+        if (c == null) return null;
+        ArchiveEtagere e = c.getEtagere();
+        ArchiveMagasin m = e.getMagasin();
+        return "B" + m.getBloc().getCode() + " › M" + m.getCode() + " › " + e.getCode() + " › N" + c.getNiveau() + " › " + codeCourt(c.getCode());
+    }
+
+    /** « 1-2-E03-N2-C04 » → « C04 » */
+    private static String codeCourt(String code) {
+        java.util.regex.Matcher mt = java.util.regex.Pattern.compile("[CB]\\d+$").matcher(code);
+        return mt.find() ? mt.group() : code;
+    }
+
+    private static String codes(ArchiveClasseur c) {
+        ArchiveEtagere e = c.getEtagere();
+        ArchiveMagasin m = e.getMagasin();
+        return "bloc " + m.getBloc().getCode() + " magasin " + m.getCode() + " " + e.getCode() + " " + c.getCode();
+    }
+
+    /** Ordre des dossiers dans un classeur : volume, puis folio (numérique). */
+    static final Comparator<ArchiveDossier> ORDRE_FOLIO = Comparator
+            .comparing((ArchiveDossier d) -> d.getVolume() == null ? "" : d.getVolume())
+            .thenComparingLong(d -> nombre(d.getFolio()))
+            .thenComparing(d -> d.getFolio() == null ? "" : d.getFolio());
+
+    private static long nombre(String s) {
+        if (s == null) return Long.MAX_VALUE;
+        String chiffres = s.replaceAll("\\D", "");
+        if (chiffres.isEmpty()) return Long.MAX_VALUE;
+        try {
+            return Long.parseLong(chiffres.length() > 15 ? chiffres.substring(0, 15) : chiffres);
+        } catch (NumberFormatException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    // ---------------------------------------------------------------- éléments rangés à part
+    private ArchiveElement element(Long id) {
+        return elementRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Duplicata / fiche", id));
+    }
+
+    private void assurerElement(ArchiveDossier d, TypeElementArchive type) {
+        if (d.getId() != null && elementRepository.findByDossierIdAndType(d.getId(), type).isPresent()) return;
+        ArchiveElement x = new ArchiveElement();
+        x.setDossier(d);
+        x.setType(type);
+        x.setStatut(StatutArchive.NON_CLASSE);
+        x.setCleTri(cleTri(x));
+        elementRepository.save(x);
+    }
+
+    /** Clé d'ordre : division + n° cadastral (fiche parcellaire), sinon nom du propriétaire normalisé. */
+    private static String cleTri(ArchiveElement x) {
+        ArchiveDossier d = x.getDossier();
+        String nom = Recherche.normaliser(d.getProprietaire() == null ? "" : d.getProprietaire());
+        String r = x.getType() == TypeElementArchive.FICHE_PARCELLAIRE
+                ? (x.getDivision() == null ? "~" : Recherche.normaliser(x.getDivision().getCode())) + " "
+                + (d.getNumeroCadastral() == null ? "~" : d.getNumeroCadastral()) + " " + nom
+                : nom;
+        return couper(r, 255);
+    }
+
+    private ArchiveClasseur classeurActif(Long id) {
+        ArchiveClasseur c = classeurRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Classeur", id));
+        if (!c.isActif()) throw new BusinessException("Le classeur " + c.getCode() + " est désactivé");
+        return c;
+    }
+
+    private void controlerPlace(ArchiveClasseur c) {
+        long occupes = emplacementService.occupation().getOrDefault(c.getId(), 0L);
+        if (occupes >= c.getCapacite()) {
+            throw new BusinessException("Le classeur " + c.getCode() + " est plein (" + c.getCapacite() + ")", HttpStatus.CONFLICT);
+        }
+    }
+
+    private String elementsRecherche(ArchiveDossier d) {
+        if (d.getId() == null) return null;
+        return elementRepository.parDossiers(List.of(d.getId())).stream()
+                .map(x -> x.getType().getLibelle() + (x.getDivision() == null ? "" : " division " + x.getDivision().getCode())
+                        + (x.getClasseur() == null ? "" : " " + codes(x.getClasseur())))
+                .collect(Collectors.joining(" "));
+    }
+
+    private Map<Long, List<ElementResume>> resumes(List<ArchiveDossier> dossiers) {
+        Map<Long, List<ElementResume>> r = new HashMap<>();
+        if (dossiers.isEmpty()) return r;
+        for (ArchiveElement x : elementRepository.parDossiers(dossiers.stream().map(ArchiveDossier::getId).toList())) {
+            r.computeIfAbsent(x.getDossier().getId(), k -> new ArrayList<>())
+                    .add(new ElementResume(x.getId(), x.getType().name(), x.getType().getLibelle(), x.getStatut().name(),
+                            emplacementCourt(x.getClasseur()), x.getClasseur() == null ? null : x.getClasseur().getId(),
+                            x.getDivision() == null ? null : x.getDivision().getCode()));
+        }
+        return r;
+    }
+
+    private ElementResponse elementResponse(ArchiveElement x, List<ArchivePiece> pieces) {
+        Long pieceId = pieces.stream().filter(p -> x.getType().getTypeDocument().name().equals(p.getDocument().getTypeDocument()))
+                .map(ArchivePiece::getId).reduce((a, b) -> b).orElse(null);
+        ArchiveDivision dv = x.getDivision();
+        return new ElementResponse(x.getId(), x.getType().name(), x.getType().getLibelle(), x.getType().getVocation().name(),
+                x.getType().getRegleTri(), x.getStatut().name(), x.getStatut().getLibelle(),
+                dv == null ? null : dv.getId(), dv == null ? null : dv.getCode(), dv == null ? null : dv.getLibelle(),
+                x.getClasseur() == null ? null : emplacement(x.getClasseur(), texteEmplacement(x.getClasseur(), null)),
+                emplacementCourt(x.getClasseur()), x.getClasseLe(), x.getClassePar(), x.getObservations(), pieceId);
     }
 
     private Map<Long, Long> compterPieces(List<ArchiveDossier> dossiers) {

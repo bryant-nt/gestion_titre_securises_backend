@@ -9,4 +9,10 @@ public interface DocumentScanneRepository extends JpaRepository<DocumentScanne, 
     List<DocumentScanne> findByTitreIdAndSupprimeFalseOrderByCreeLeAsc(Long titreId);
 
     long countBySupprimeFalse();
+
+    long countByTypeDocument(String typeDocument);
+
+    /** Nombre de documents par type : [code, nombre]. */
+    @org.springframework.data.jpa.repository.Query("select d.typeDocument, count(d) from DocumentScanne d where d.supprime = false group by d.typeDocument")
+    List<Object[]> compterParType();
 }

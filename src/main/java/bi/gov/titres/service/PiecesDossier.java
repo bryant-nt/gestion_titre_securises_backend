@@ -25,8 +25,8 @@ public final class PiecesDossier {
 
     /** Une pièce attendue ; elle est fournie si au moins un document de l'un des types est présent. */
     public record Piece(String libelle, List<TypeDocument> types, boolean obligatoire) {
-        public boolean fournie(Collection<TypeDocument> presents) {
-            return types.stream().anyMatch(presents::contains);
+        public boolean fournie(Collection<String> presents) {
+            return types.stream().anyMatch(t -> presents.contains(t.name()));
         }
     }
 
@@ -47,7 +47,7 @@ public final class PiecesDossier {
     }
 
     /** Libellés des pièces obligatoires qui manquent. */
-    public static List<String> manquantes(TitreFoncier t, Collection<TypeDocument> presents) {
+    public static List<String> manquantes(TitreFoncier t, Collection<String> presents) {
         return attendues(t).stream().filter(p -> p.obligatoire() && !p.fournie(presents)).map(Piece::libelle).toList();
     }
 }

@@ -7,6 +7,7 @@ import bi.gov.titres.dto.archive.ArchiveDto.*;
 import bi.gov.titres.entity.DocumentScanne;
 import bi.gov.titres.entity.enums.ActionAudit;
 import bi.gov.titres.entity.enums.StatutArchive;
+import bi.gov.titres.entity.enums.TypeElementArchive;
 import bi.gov.titres.entity.enums.TypeDocument;
 import bi.gov.titres.service.ArchiveEmplacementService;
 import bi.gov.titres.service.ArchiveService;
@@ -44,22 +45,37 @@ public class ArchiveController {
     @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
     public PageResponse<DossierItem> rechercher(@RequestParam(required = false) String q,
                                                 @RequestParam(required = false) StatutArchive statut,
-                                                @RequestParam(required = false) Long depotId,
+                                                @RequestParam(required = false) Long blocId,
+                                                @RequestParam(required = false) Long magasinId,
                                                 @RequestParam(required = false) Long etagereId,
-                                                @RequestParam(required = false) Long boiteId,
+                                                @RequestParam(required = false) Long classeurId,
                                                 @RequestParam(defaultValue = "0") int page,
                                                 @RequestParam(defaultValue = "24") int size) {
-        return archiveService.rechercher(q, statut, depotId, etagereId, boiteId, page, size);
+        return archiveService.rechercher(q, statut, blocId, magasinId, etagereId, classeurId, page, size);
+    }
+
+    /** Duplicatas ou fiches d'un type (ordre de rangement : alphabétique, ou division pour les fiches parcellaires). */
+    @GetMapping("/elements")
+    @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
+    public PageResponse<ElementItem> elements(@RequestParam TypeElementArchive type,
+                                              @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) StatutArchive statut,
+                                              @RequestParam(required = false) Long divisionId,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "24") int size) {
+        return archiveService.rechercherElements(type, q, statut, divisionId, page, size);
     }
 
     @GetMapping("/statistiques")
     @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
     public Statistiques statistiques() {
-        List<DepotNoeud> a = emplacementService.arborescence();
-        long etageres = a.stream().mapToLong(d -> d.etageres().size()).sum();
-        long boites = a.stream().flatMap(d -> d.etageres().stream()).mapToLong(e -> e.boites().size()).sum();
-        long capacite = a.stream().mapToLong(DepotNoeud::capacite).sum();
-        return archiveService.statistiques(a.size(), etageres, boites, capacite);
+        List<BlocNoeud> a = emplacementService.arborescence();
+        long magasins = a.stream().mapToLong(b -> b.magasins().size()).sum();
+        long etageres = a.stream().flatMap(b -> b.magasins().stream()).mapToLong(m -> m.etageres().size()).sum();
+        long classeurs = a.stream().flatMap(b -> b.magasins().stream()).flatMap(m -> m.etageres().stream())
+                .mapToLong(e -> e.classeurs().size()).sum();
+        long capacite = a.stream().mapToLong(BlocNoeud::capacite).sum();
+        return archiveService.statistiques(a.size(), magasins, etageres, classeurs, capacite);
     }
 
     @GetMapping("/dossiers/{id}")
@@ -96,7 +112,7 @@ public class ArchiveController {
 
     @PostMapping(value = "/dossiers/{id}/pieces/televerser", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("hasAuthority('ARCHIVE_DOCUMENT_ADD')")
-    public DossierDetail televerser(@PathVariable Long id, @RequestParam TypeDocument type, @RequestParam("fichier") MultipartFile fichier) {
+    public DossierDetail televerser(@PathVariable Long id, @RequestParam String type, @RequestParam("fichier") MultipartFile fichier) {
         return archiveService.televerserPiece(id, type, fichier);
     }
 
@@ -131,7 +147,26 @@ public class ArchiveController {
     @PutMapping("/dossiers/{id}/classement")
     @PreAuthorize("hasAuthority('ARCHIVE_CLASSER')")
     public DossierDetail classer(@PathVariable Long id, @Valid @RequestBody ClassementRequest r) {
-        return archiveService.classer(id, r.boiteId(), r.position(), r.motif());
+        return archiveService.classer(id, r.classeurId(), r.motif());
+    }
+
+    // ---------------------------------------------------------------- Duplicata et fiches rangés à part
+    @PutMapping("/elements/{elementId}/classement")
+    @PreAuthorize("hasAuthority('ARCHIVE_CLASSER')")
+    public DossierDetail classerElement(@PathVariable Long elementId, @Valid @RequestBody ElementClassementRequest r) {
+        return archiveService.classerElement(elementId, r.classeurId(), r.divisionId(), r.motif());
+    }
+
+    @PostMapping("/dossiers/{id}/elements")
+    @PreAuthorize("hasAuthority('ARCHIVE_CLASSER')")
+    public DossierDetail ajouterElement(@PathVariable Long id, @Valid @RequestBody ElementAjoutRequest r) {
+        return archiveService.ajouterElement(id, r.type());
+    }
+
+    @DeleteMapping("/elements/{elementId}")
+    @PreAuthorize("hasAuthority('ARCHIVE_CLASSER')")
+    public DossierDetail retirerElement(@PathVariable Long elementId, @Valid @RequestBody MotifRequest r) {
+        return archiveService.retirerElement(elementId, r.motif());
     }
 
     @PostMapping("/dossiers/{id}/classement-automatique")
@@ -168,35 +203,56 @@ public class ArchiveController {
     // ---------------------------------------------------------------- Configuration des emplacements
     @GetMapping("/emplacements")
     @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
-    public List<DepotNoeud> arborescence() {
+    public List<BlocNoeud> arborescence() {
         return emplacementService.arborescence();
     }
 
-    @GetMapping("/boites/{id}/dossiers")
+    @GetMapping("/classeurs/{id}/contenu")
     @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
-    public List<DossierItem> dossiersBoite(@PathVariable Long id) {
-        return archiveService.dossiersBoite(id);
+    public List<ContenuClasseur> contenuClasseur(@PathVariable Long id) {
+        return archiveService.contenuClasseur(id);
     }
 
-    @PostMapping("/depots")
+    @PostMapping("/blocs")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse creerDepot(@Valid @RequestBody DepotRequest r) {
-        emplacementService.enregistrerDepot(null, r);
-        return new MessageResponse("Dépôt créé");
+    public MessageResponse creerBloc(@Valid @RequestBody BlocRequest r) {
+        emplacementService.enregistrerBloc(null, r);
+        return new MessageResponse("Bloc créé");
     }
 
-    @PutMapping("/depots/{id}")
+    @PutMapping("/blocs/{id}")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse modifierDepot(@PathVariable Long id, @Valid @RequestBody DepotRequest r) {
-        emplacementService.enregistrerDepot(id, r);
-        return new MessageResponse("Dépôt modifié");
+    public MessageResponse modifierBloc(@PathVariable Long id, @Valid @RequestBody BlocRequest r) {
+        emplacementService.enregistrerBloc(id, r);
+        return new MessageResponse("Bloc modifié");
     }
 
-    @DeleteMapping("/depots/{id}")
+    @DeleteMapping("/blocs/{id}")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse supprimerDepot(@PathVariable Long id) {
-        emplacementService.supprimerDepot(id);
-        return new MessageResponse("Dépôt supprimé");
+    public MessageResponse supprimerBloc(@PathVariable Long id) {
+        emplacementService.supprimerBloc(id);
+        return new MessageResponse("Bloc supprimé");
+    }
+
+    @PostMapping("/magasins")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse creerMagasin(@Valid @RequestBody MagasinRequest r) {
+        emplacementService.enregistrerMagasin(null, r);
+        return new MessageResponse("Magasin créé");
+    }
+
+    @PutMapping("/magasins/{id}")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse modifierMagasin(@PathVariable Long id, @Valid @RequestBody MagasinRequest r) {
+        emplacementService.enregistrerMagasin(id, r);
+        return new MessageResponse("Magasin modifié");
+    }
+
+    @DeleteMapping("/magasins/{id}")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse supprimerMagasin(@PathVariable Long id) {
+        emplacementService.supprimerMagasin(id);
+        return new MessageResponse("Magasin supprimé");
     }
 
     @PostMapping("/etageres")
@@ -220,31 +276,59 @@ public class ArchiveController {
         return new MessageResponse("Étagère supprimée");
     }
 
-    @PostMapping("/etageres/{id}/generer-boites")
+    @PostMapping("/etageres/{id}/generer-classeurs")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse genererBoites(@PathVariable Long id, @Valid @RequestBody GenererBoitesRequest r) {
-        int n = emplacementService.genererBoites(id, r);
-        return new MessageResponse(n + " boîte(s) créée(s)");
+    public MessageResponse genererClasseurs(@PathVariable Long id, @Valid @RequestBody GenererClasseursRequest r) {
+        int n = emplacementService.genererClasseurs(id, r);
+        return new MessageResponse(n + " classeur(s) créé(s)");
     }
 
-    @PostMapping("/boites")
+    @PostMapping("/classeurs")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse creerBoite(@Valid @RequestBody BoiteRequest r) {
-        emplacementService.enregistrerBoite(null, r);
-        return new MessageResponse("Boîte créée");
+    public MessageResponse creerClasseur(@Valid @RequestBody ClasseurRequest r) {
+        emplacementService.enregistrerClasseur(null, r);
+        return new MessageResponse("Classeur créé");
     }
 
-    @PutMapping("/boites/{id}")
+    @PutMapping("/classeurs/{id}")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse modifierBoite(@PathVariable Long id, @Valid @RequestBody BoiteRequest r) {
-        emplacementService.enregistrerBoite(id, r);
-        return new MessageResponse("Boîte modifiée");
+    public MessageResponse modifierClasseur(@PathVariable Long id, @Valid @RequestBody ClasseurRequest r) {
+        emplacementService.enregistrerClasseur(id, r);
+        return new MessageResponse("Classeur modifié");
     }
 
-    @DeleteMapping("/boites/{id}")
+    @DeleteMapping("/classeurs/{id}")
     @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
-    public MessageResponse supprimerBoite(@PathVariable Long id) {
-        emplacementService.supprimerBoite(id);
-        return new MessageResponse("Boîte supprimée");
+    public MessageResponse supprimerClasseur(@PathVariable Long id) {
+        emplacementService.supprimerClasseur(id);
+        return new MessageResponse("Classeur supprimé");
+    }
+
+    // ---------------------------------------------------------------- Divisions (fiches parcellaires)
+    @GetMapping("/divisions")
+    @PreAuthorize("hasAuthority('ARCHIVE_VIEW')")
+    public List<DivisionResponse> divisions() {
+        return emplacementService.divisions();
+    }
+
+    @PostMapping("/divisions")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse creerDivision(@Valid @RequestBody DivisionRequest r) {
+        emplacementService.enregistrerDivision(null, r);
+        return new MessageResponse("Division créée");
+    }
+
+    @PutMapping("/divisions/{id}")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse modifierDivision(@PathVariable Long id, @Valid @RequestBody DivisionRequest r) {
+        emplacementService.enregistrerDivision(id, r);
+        return new MessageResponse("Division modifiée");
+    }
+
+    @DeleteMapping("/divisions/{id}")
+    @PreAuthorize("hasAuthority('ARCHIVE_EMPLACEMENT_MANAGE')")
+    public MessageResponse supprimerDivision(@PathVariable Long id) {
+        emplacementService.supprimerDivision(id);
+        return new MessageResponse("Division supprimée");
     }
 }

@@ -6,12 +6,12 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** Étagère (rayonnage) d'un dépôt, découpée en niveaux (tablettes) numérotés de haut en bas. */
+/** Étagère d'un magasin, découpée en niveaux (tablettes) numérotés de haut en bas ; elle porte des classeurs. */
 @Getter
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "archive_etagere")   // unicité (depot_id, code) assurée par la base
+@Table(name = "archive_etagere")   // unicité (magasin_id, code) assurée par la base
 public class ArchiveEtagere extends BaseEntity {
 
     @Id
@@ -19,8 +19,8 @@ public class ArchiveEtagere extends BaseEntity {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "depot_id")
-    private ArchiveDepot depot;
+    @JoinColumn(name = "magasin_id")
+    private ArchiveMagasin magasin;
 
     @Column(nullable = false, length = 20)
     private String code;
