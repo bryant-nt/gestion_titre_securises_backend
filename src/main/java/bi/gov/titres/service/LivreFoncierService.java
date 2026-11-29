@@ -9,7 +9,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import bi.gov.titres.dto.titre.TitreListItem;
+
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Numérotation du livre foncier pour les premières délivrances : le volume courant (ex. « E DXLVI »)
@@ -29,8 +35,64 @@ public class LivreFoncierService {
     private final ParametreService parametreService;
     private final ParametreSystemeRepository parametreRepository;
     private final TitreFoncierRepository titreRepository;
+    private final bi.gov.titres.mapper.TitreMapper titreMapper;
 
     public record Position(String volume, String folio, int foliosParVolume, boolean configure) {
+    }
+
+    /** Un volume du livre foncier et son remplissage. */
+    public record VolumeResume(String volume, long nombreTitres, int foliosParVolume, boolean courant) {
+    }
+
+    /** Tous les titres d'un volume, rangés par folio. */
+    public record VolumeDetail(String volume, int foliosParVolume, boolean courant, String prochainFolio,
+                               List<TitreListItem> titres) {
+    }
+
+    /** Volumes, du plus récent au plus ancien (E DXLVII avant E DXLVI). */
+    @Transactional(readOnly = true)
+    public List<VolumeResume> volumes() {
+        int max = Math.max(1, parametreService.getInt(FOLIOS_PAR_VOLUME, 200));
+        String courant = normaliser(parametreService.get(VOLUME, ""));
+        Map<String, Long> parVolume = new LinkedHashMap<>();
+        for (Object[] o : titreRepository.volumes()) parVolume.merge(normaliser((String) o[0]), (Long) o[1], Long::sum);
+        if (!courant.isEmpty()) parVolume.putIfAbsent(courant, 0L);
+        return parVolume.entrySet().stream()
+                .sorted(Comparator.comparing((Map.Entry<String, Long> e) -> prefixe(e.getKey()))
+                        .thenComparing(e -> rang(e.getKey()), Comparator.reverseOrder()))
+                .map(e -> new VolumeResume(e.getKey(), e.getValue(), max, e.getKey().equals(courant)))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public VolumeDetail volume(String volume) {
+        String v = normaliser(volume);
+        int max = Math.max(1, parametreService.getInt(FOLIOS_PAR_VOLUME, 200));
+        Position p = prochain();
+        List<TitreListItem> titres = titreRepository.parVolume(v).stream()
+                .sorted(Comparator.comparingLong((bi.gov.titres.entity.TitreFoncier t) -> numero(t.getFolio()))
+                        .thenComparing(bi.gov.titres.entity.TitreFoncier::getNumeroDossier))
+                .map(titreMapper::toListItem).toList();
+        return new VolumeDetail(v, max, v.equals(p.volume()), v.equals(p.volume()) ? p.folio() : null, titres);
+    }
+
+    private static String prefixe(String v) {
+        int i = v.lastIndexOf(' ');
+        return i < 0 ? "" : v.substring(0, i);
+    }
+
+    /** Valeur du dernier mot : chiffre romain ou nombre. */
+    private static long rang(String v) {
+        int i = v.lastIndexOf(' ');
+        String d = i < 0 ? v : v.substring(i + 1);
+        if (d.matches("\\d{1,15}")) return Long.parseLong(d);
+        return romainVersEntier(d);
+    }
+
+    private static long numero(String folio) {
+        if (folio == null) return Long.MAX_VALUE;
+        String c = folio.replaceAll("\\D", "");
+        return c.isEmpty() || c.length() > 15 ? Long.MAX_VALUE : Long.parseLong(c);
     }
 
     /** Prochain volume / folio libre (les folios déjà attribués à un titre sont sautés). */

@@ -64,6 +64,20 @@ public class TitreController {
         return livreFoncierService.prochain();
     }
 
+    /** Volumes du livre foncier avec le nombre de titres inscrits. */
+    @GetMapping("/livre/volumes")
+    @PreAuthorize("hasAuthority('TITRE_VIEW')")
+    public List<bi.gov.titres.service.LivreFoncierService.VolumeResume> volumes() {
+        return livreFoncierService.volumes();
+    }
+
+    /** Titres inscrits dans un volume, rangés par folio. */
+    @GetMapping("/livre/volume")
+    @PreAuthorize("hasAuthority('TITRE_VIEW')")
+    public bi.gov.titres.service.LivreFoncierService.VolumeDetail volume(@RequestParam String volume) {
+        return livreFoncierService.volume(volume);
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('TITRE_VIEW')")
     public TitreResponse obtenir(@PathVariable Long id) {

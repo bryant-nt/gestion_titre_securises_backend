@@ -161,7 +161,8 @@ public class TitreMapper {
         return new TitreListItem(t.getId(), t.getNumeroDossier(), t.getProprietairePrincipal(), t.getCommune().getNom(),
                 t.getLocalite(), t.getVolume(), t.getFolio(), t.getNumeroCadastral(), t.getNumeroPv(), t.getStatut().name(),
                 t.getStatut().getLibelle(), t.getSuperficieRetenueM2(), t.getCreePar(), t.getCreeLe(), t.isImprime(),
-                t.getNombreImpressions(), t.getNature().name(), t.getNature().getLibelle());
+                t.getNombreImpressions(), t.getNature().name(), t.getNature().getLibelle(),
+                t.getOrdreGeneral(), t.getOrdreSpecial());
     }
 
     /** Instantané lisible pour l'audit et la corbeille. */

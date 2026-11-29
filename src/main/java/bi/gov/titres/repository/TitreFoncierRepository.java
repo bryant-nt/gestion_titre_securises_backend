@@ -67,6 +67,14 @@ public interface TitreFoncierRepository extends JpaRepository<TitreFoncier, Long
 
     long countByStatutAndSupprimeFalse(StatutTitre statut);
 
+    /** Volumes du livre foncier : [volume, nombre de titres]. */
+    @Query("select t.volume, count(t) from TitreFoncier t where t.supprime = false and t.volume is not null and t.volume <> '' group by t.volume")
+    List<Object[]> volumes();
+
+    /** Titres inscrits dans un volume (comparaison sans tenir compte de la casse). */
+    @Query("select t from TitreFoncier t join fetch t.commune where t.supprime = false and upper(trim(t.volume)) = upper(trim(:volume))")
+    List<TitreFoncier> parVolume(@Param("volume") String volume);
+
     @Query("select t.statut, count(t) from TitreFoncier t where t.supprime = false group by t.statut")
     List<Object[]> compterParStatut();
 
