@@ -313,10 +313,10 @@ public final class TitrePdfGenerator {
         }
         double xt = x + taille + 3.5;
         noir(cs);
-        o.ecrire(cs, "Vérification du titre", o.helveticaGras(), 8f, xt, y + 5);
+        o.ecrire(cs, "", o.helveticaGras(), 8f, xt, y + 5);
         gris(cs);
-        o.ecrire(cs, "Scannez le QR code ou saisissez", o.helvetica(), 7f, xt, y + 9.5);
-        o.ecrire(cs, "le code sur le site de vérification.", o.helvetica(), 7f, xt, y + 13);
+        o.ecrire(cs, "", o.helvetica(), 7f, xt, y + 9.5);
+        o.ecrire(cs, "", o.helvetica(), 7f, xt, y + 13);
         noir(cs);
         o.ecrire(cs, "N° de série : " + (t.numeroSerie() == null ? "—" : t.numeroSerie()), o.helvetica(), 7.5f, xt, y + 19);
         o.ecrire(cs, "Code : " + (t.codeVerification() == null ? "—" : t.codeVerification()), o.helveticaGras(), 7.5f, xt, y + 23.5);

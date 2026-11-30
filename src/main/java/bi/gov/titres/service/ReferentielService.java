@@ -3,13 +3,17 @@ package bi.gov.titres.service;
 import bi.gov.titres.dto.admin.CommuneRequest;
 import bi.gov.titres.dto.admin.CommuneResponse;
 import bi.gov.titres.dto.admin.ProvinceRequest;
+import bi.gov.titres.dto.admin.ZoneRequest;
+import bi.gov.titres.dto.admin.ZoneResponse;
 import bi.gov.titres.entity.Commune;
 import bi.gov.titres.entity.Province;
+import bi.gov.titres.entity.Zone;
 import bi.gov.titres.entity.enums.ActionAudit;
 import bi.gov.titres.exception.BusinessException;
 import bi.gov.titres.exception.ResourceNotFoundException;
 import bi.gov.titres.repository.CommuneRepository;
 import bi.gov.titres.repository.ProvinceRepository;
+import bi.gov.titres.repository.ZoneRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +26,7 @@ public class ReferentielService {
 
     private final ProvinceRepository provinceRepository;
     private final CommuneRepository communeRepository;
+    private final ZoneRepository zoneRepository;
     private final AuditService auditService;
 
     @Transactional(readOnly = true)
@@ -84,5 +89,56 @@ public class ReferentielService {
 
     private static CommuneResponse toResponse(Commune c) {
         return new CommuneResponse(c.getId(), c.getCode(), c.getNom(), c.isActif(), c.getProvince().getId(), c.getProvince().getNom());
+    }
+
+    // ---- Zones (rattachées à une commune)
+
+    @Transactional(readOnly = true)
+    public List<ZoneResponse> zones(Long communeId, boolean actifsSeulement) {
+        List<Zone> liste = communeId == null ? zoneRepository.findAllByOrderByCommuneNomAscNomAsc()
+                : actifsSeulement ? zoneRepository.findByCommuneIdAndActifTrueOrderByNomAsc(communeId)
+                : zoneRepository.findByCommuneIdOrderByNomAsc(communeId);
+        return liste.stream().filter(z -> !actifsSeulement || z.isActif()).map(ReferentielService::toResponse).toList();
+    }
+
+    @Transactional
+    public ZoneResponse creerZone(ZoneRequest req) {
+        if (zoneRepository.existsByCommuneIdAndNomIgnoreCase(req.communeId(), req.nom().trim()))
+            throw new BusinessException("Cette zone existe déjà dans la commune");
+        Zone z = new Zone();
+        appliquer(z, req);
+        zoneRepository.save(z);
+        auditService.log(ActionAudit.CREATION, "ZONE", z.getId(), z.getNom(), "Création de la zone " + z.getNom() + " (" + z.getCommune().getNom() + ")");
+        return toResponse(z);
+    }
+
+    @Transactional
+    public ZoneResponse modifierZone(Long id, ZoneRequest req) {
+        Zone z = zoneRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Zone", id));
+        if (zoneRepository.existsByCommuneIdAndNomIgnoreCaseAndIdNot(req.communeId(), req.nom().trim(), id))
+            throw new BusinessException("Cette zone existe déjà dans la commune");
+        appliquer(z, req);
+        auditService.log(ActionAudit.MODIFICATION, "ZONE", z.getId(), z.getNom(), "Modification de la zone " + z.getNom() + " (" + z.getCommune().getNom() + ")");
+        return toResponse(z);
+    }
+
+    @Transactional
+    public void supprimerZone(Long id) {
+        Zone z = zoneRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Zone", id));
+        zoneRepository.delete(z);
+        auditService.log(ActionAudit.SUPPRESSION, "ZONE", id, z.getNom(), "Suppression de la zone " + z.getNom() + " (" + z.getCommune().getNom() + ")");
+    }
+
+    private void appliquer(Zone z, ZoneRequest req) {
+        z.setCommune(communeRepository.findById(req.communeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Commune", req.communeId())));
+        z.setCode(req.code() == null || req.code().isBlank() ? null : req.code().trim().toUpperCase());
+        z.setNom(req.nom().trim());
+        z.setActif(req.actif() == null || req.actif());
+    }
+
+    private static ZoneResponse toResponse(Zone z) {
+        return new ZoneResponse(z.getId(), z.getCode(), z.getNom(), z.isActif(), z.getCommune().getId(),
+                z.getCommune().getNom(), z.getCommune().getProvince().getNom());
     }
 }

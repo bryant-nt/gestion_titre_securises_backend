@@ -9,6 +9,8 @@ import bi.gov.titres.dto.admin.ModeleTexteResponse;
 import bi.gov.titres.dto.admin.ParametreResponse;
 import bi.gov.titres.dto.admin.ParametreUpdateRequest;
 import bi.gov.titres.dto.admin.ProvinceRequest;
+import bi.gov.titres.dto.admin.ZoneRequest;
+import bi.gov.titres.dto.admin.ZoneResponse;
 import bi.gov.titres.entity.Province;
 import bi.gov.titres.service.ModeleTexteService;
 import bi.gov.titres.service.ParametreService;
@@ -119,5 +121,31 @@ public class ParametrageController {
     @PreAuthorize("hasAuthority('REFERENTIEL_MANAGE')")
     public CommuneResponse modifierCommune(@PathVariable Long id, @Valid @RequestBody CommuneRequest req) {
         return referentielService.modifierCommune(id, req);
+    }
+
+    // ---- Zones : sans communeId = toutes les zones (écran de paramétrage)
+    @GetMapping("/zones")
+    public List<ZoneResponse> zones(@RequestParam(required = false) Long communeId,
+                                    @RequestParam(defaultValue = "true") boolean actives) {
+        return referentielService.zones(communeId, actives);
+    }
+
+    @PostMapping("/zones")
+    @PreAuthorize("hasAuthority('REFERENTIEL_MANAGE')")
+    public ZoneResponse creerZone(@Valid @RequestBody ZoneRequest req) {
+        return referentielService.creerZone(req);
+    }
+
+    @PutMapping("/zones/{id}")
+    @PreAuthorize("hasAuthority('REFERENTIEL_MANAGE')")
+    public ZoneResponse modifierZone(@PathVariable Long id, @Valid @RequestBody ZoneRequest req) {
+        return referentielService.modifierZone(id, req);
+    }
+
+    @DeleteMapping("/zones/{id}")
+    @PreAuthorize("hasAuthority('REFERENTIEL_MANAGE')")
+    public MessageResponse supprimerZone(@PathVariable Long id) {
+        referentielService.supprimerZone(id);
+        return new MessageResponse("Zone supprimée");
     }
 }
